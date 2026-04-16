@@ -4,6 +4,7 @@ import { isValidUrl, sanitizeUrl } from '../utils/validation';
 type DownloadSuccessPayload = {
   url: string;
   title: string;
+  directUrl: string;
 };
 
 type StartDownloadOptions = {
@@ -16,6 +17,8 @@ export const useDownloader = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const lastClickRef = useRef(0);
+
+  const backendBaseUrl = (process.env.NEXT_PUBLIC_BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
   const normalizedUrl = url.trim();
   const isValid = useMemo(() => isValidUrl(normalizedUrl), [normalizedUrl]);
@@ -47,14 +50,55 @@ export const useDownloader = () => {
     setError('');
     
     try {
+      const response = await fetch(`${backendBaseUrl}/api/download`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/octet-stream',
+        },
+        body: JSON.stringify({ url: safeUrl }),
+      });
+
+      const responseBody = (await response.clone().json().catch(() => null)) as
+        | { status?: string; title?: string; direct_url?: string; detail?: string }
+        | null;
+
+      if (!response.ok) {
+        const detail = responseBody?.detail?.trim();
+        throw new Error(detail || 'ไม่สามารถดาวน์โหลดจากลิงก์นี้ได้');
+      }
+
       const title = options?.title?.trim() || 'Downloaded Video';
-      options?.onSuccess?.({ url: safeUrl, title });
-    } catch {
-      setError('เกิดข้อผิดพลาดระหว่างเตรียมดาวน์โหลด');
+      const blob = await response.blob();
+
+      if (!blob.size) {
+        throw new Error('ระบบไม่พบไฟล์สำหรับดาวน์โหลด');
+      }
+
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = `${title}.mp4`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(objectUrl);
+
+      options?.onSuccess?.({ url: safeUrl, title, directUrl: `${backendBaseUrl}/api/download` });
+    } catch (caughtError) {
+      if (caughtError instanceof TypeError) {
+        setError('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบว่า backend รันอยู่ที่พอร์ต 8000');
+        return;
+      }
+
+      const message = caughtError instanceof Error && caughtError.message
+        ? caughtError.message
+        : 'เกิดข้อผิดพลาดระหว่างดาวน์โหลด ลองใหม่อีกครั้งนะ';
+      setError(message);
     } finally {
       setIsLoading(false);
     }
-  }, [isValid, normalizedUrl]);
+  }, [backendBaseUrl, isValid, normalizedUrl]);
 
   return { url, setUrl, isLoading, error: displayError, isValid, startDownload };
 };
