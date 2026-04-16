@@ -19,6 +19,7 @@ export default function Home() {
 
         <form
           className={`w-full rounded-[2.5rem] border-2 bg-white p-3 shadow-xl transition-all ${isValid ? 'border-green-400 ring-4 ring-green-50' : 'border-transparent focus-within:border-blue-400'}`}
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             void startDownload();
@@ -32,13 +33,16 @@ export default function Home() {
               onChange={(e) => setUrl(e.target.value)}
               inputMode="url"
               autoComplete="url"
+              maxLength={2048}
               spellCheck={false}
+              enterKeyHint="go"
               aria-invalid={Boolean(error)}
               aria-describedby="downloader-help downloader-error"
             />
             <button
               type="submit"
               disabled={!isValid || isLoading}
+              aria-busy={isLoading}
               className={`min-w-[160px] rounded-[1.5rem] px-8 py-4 font-black transition-all ${isValid && !isLoading ? 'bg-blue-600 text-white shadow-lg hover:bg-blue-700' : 'cursor-not-allowed bg-slate-200 text-slate-400'}`}
             >
               {isLoading ? 'รอแป๊บ...' : 'ดาวน์โหลดเลอ!'}
@@ -51,7 +55,7 @@ export default function Home() {
         </p>
 
         {/* Status Message */}
-        <div className="mt-4 min-h-10">
+        <div className="mt-4 min-h-10" aria-live="polite">
           {error && (
             <p id="downloader-error" className="rounded-lg bg-red-50 px-4 py-2 font-bold text-red-500">
               {error}

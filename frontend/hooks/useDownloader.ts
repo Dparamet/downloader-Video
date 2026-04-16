@@ -25,12 +25,14 @@ export const useDownloader = () => {
 
   const startDownload = useCallback(async (options?: StartDownloadOptions) => {
     const now = Date.now();
+    const safeUrl = sanitizeUrl(normalizedUrl);
+
     if (!normalizedUrl) {
       setError('วางลิ้งก์ก่อนนะเพื่อน');
       return;
     }
 
-    if (!isValid) {
+    if (!isValid || !safeUrl) {
       setError('ลิ้งก์นี้ยังไม่รองรับนะเพื่อน!');
       return;
     }
@@ -45,12 +47,8 @@ export const useDownloader = () => {
     setError('');
     
     try {
-      const safeUrl = sanitizeUrl(normalizedUrl);
-      console.log('Processing Sanitized URL:', safeUrl);
-      await new Promise((res) => setTimeout(res, 2500));
       const title = options?.title?.trim() || 'Downloaded Video';
       options?.onSuccess?.({ url: safeUrl, title });
-      alert('Backend พร้อมเมื่อไหร่ สอยวิดีโอได้ทันที!');
     } catch {
       setError('เกิดข้อผิดพลาดระหว่างเตรียมดาวน์โหลด');
     } finally {

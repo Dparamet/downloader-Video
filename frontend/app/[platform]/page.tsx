@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import { useDownloader } from '@/hooks/useDownloader';
+import { isValidUrl, sanitizeUrl } from '@/utils/validation';
 
 const PLATFORM_LABELS: Record<string, string> = {
   youtube: 'YouTube',
@@ -27,6 +28,8 @@ type RecentDownload = {
   createdAt: string;
 };
 
+const RECENT_DOWNLOADS_LIMIT = 5;
+
 const inferTitleFromUrl = (inputUrl: string, fallbackPlatformName: string): string => {
   try {
     const normalizedUrl = /^https?:\/\//i.test(inputUrl) ? inputUrl : `https://${inputUrl}`;
@@ -46,29 +49,54 @@ const inferTitleFromUrl = (inputUrl: string, fallbackPlatformName: string): stri
   }
 };
 
+const isRecentDownload = (value: unknown): value is RecentDownload => {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const candidate = value as Partial<RecentDownload>;
+
+  return (
+    typeof candidate.id === 'string' &&
+    typeof candidate.title === 'string' &&
+    typeof candidate.url === 'string' &&
+    isValidUrl(candidate.url) &&
+    typeof candidate.platform === 'string' &&
+    typeof candidate.createdAt === 'string' &&
+    !Number.isNaN(Date.parse(candidate.createdAt))
+  );
+};
+
+const loadRecentDownloads = (): RecentDownload[] => {
+  try {
+    if (typeof window === 'undefined') {
+      return [];
+    }
+
+    const stored = window.localStorage.getItem(RECENT_DOWNLOADS_KEY);
+    if (!stored) {
+      return [];
+    }
+
+    const parsed = JSON.parse(stored) as unknown;
+
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+
+    return parsed.filter(isRecentDownload).slice(0, 8);
+  } catch {
+    return [];
+  }
+};
+
 export default function PlatformPage() {
   const params = useParams();
   const rawPlatform = params.platform;
   const platform = Array.isArray(rawPlatform) ? rawPlatform[0] : rawPlatform ?? '';
 
   const { url, setUrl, isLoading, error, isValid, startDownload } = useDownloader();
-  const [recentDownloads, setRecentDownloads] = useState<RecentDownload[]>(() => {
-    try {
-      if (typeof window === 'undefined') {
-        return [];
-      }
-
-      const stored = window.localStorage.getItem(RECENT_DOWNLOADS_KEY);
-      if (!stored) {
-        return [];
-      }
-
-      const parsed = JSON.parse(stored) as RecentDownload[];
-      return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [recentDownloads, setRecentDownloads] = useState<RecentDownload[]>(() => loadRecentDownloads());
 
   const formatName = (name: string) => {
     if (!name) return "";
@@ -85,27 +113,34 @@ export default function PlatformPage() {
     [platformName]
   );
 
-  const persistRecentDownloads = (items: RecentDownload[]) => {
-    setRecentDownloads(items);
-    window.localStorage.setItem(RECENT_DOWNLOADS_KEY, JSON.stringify(items));
+  const persistRecentDownloads = (updater: (currentItems: RecentDownload[]) => RecentDownload[]) => {
+    setRecentDownloads((currentItems) => {
+      const nextItems = updater(currentItems);
+      window.localStorage.setItem(RECENT_DOWNLOADS_KEY, JSON.stringify(nextItems));
+      return nextItems;
+    });
   };
 
-  const handleDownloadSuccess = () => {
-    const safeTitle = inferTitleFromUrl(url, platformName);
+  const handleDownloadSuccess = ({ url: downloadedUrl, title }: { url: string; title: string }) => {
+    const safeUrl = sanitizeUrl(downloadedUrl);
+
+    if (!safeUrl) {
+      return;
+    }
+
     const nextItem: RecentDownload = {
       id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      title: safeTitle,
-      url: url.trim(),
+      title: title || inferTitleFromUrl(safeUrl, platformName),
+      url: safeUrl,
       platform: platformName,
       createdAt: new Date().toISOString(),
     };
 
-    const nextItems = [nextItem, ...recentDownloads.filter((item) => item.url !== nextItem.url)].slice(0, 5);
-    persistRecentDownloads(nextItems);
+    persistRecentDownloads((currentItems) => [nextItem, ...currentItems.filter((item) => item.url !== nextItem.url)].slice(0, RECENT_DOWNLOADS_LIMIT));
   };
 
   const clearRecentDownloads = () => {
-    persistRecentDownloads([]);
+    persistRecentDownloads(() => []);
   };
 
   return (
@@ -143,6 +178,7 @@ export default function PlatformPage() {
                   onChange={(e) => setUrl(e.target.value)}
                   inputMode="url"
                   autoComplete="url"
+                  maxLength={2048}
                   spellCheck={false}
                 />
                 <button
