@@ -1,9 +1,9 @@
 "use client";
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useParams } from 'next/navigation';
 import Navbar from '@/components/Navbar';
+import { useUiPreferences } from '@/components/UiPreferencesProvider';
 import { useDownloader } from '@/hooks/useDownloader';
-import { isValidUrl, sanitizeUrl } from '@/utils/validation';
 
 const PLATFORM_LABELS: Record<string, string> = {
   youtube: 'YouTube',
@@ -18,17 +18,83 @@ const PLATFORM_LABELS: Record<string, string> = {
   'vimeo-downloader': 'Vimeo',
 };
 
-const RECENT_DOWNLOADS_KEY = 'bro-downloader-recent-downloads';
-
-type RecentDownload = {
-  id: string;
-  title: string;
-  url: string;
-  platform: string;
-  createdAt: string;
+type GuideContent = {
+  th: string[];
+  en: string[];
 };
 
-const RECENT_DOWNLOADS_LIMIT = 5;
+const PLATFORM_GUIDES: Record<string, GuideContent> = {
+  youtube: {
+    th: [
+      'เปิดแอป YouTube แล้วเข้าไปที่วิดีโอที่ต้องการดาวน์โหลด',
+      'กดปุ่ม Share แล้วเลือก "Copy link"',
+      'วางลิงก์ลงในช่องด้านบน แล้วกด "ดาวน์โหลดเลอ!"',
+      'รอให้ระบบประมวลผล แล้วไฟล์จะเริ่มดาวน์โหลดอัตโนมัติ',
+    ],
+    en: [
+      'Open YouTube and go to the video you want to download.',
+      'Tap Share and choose "Copy link".',
+      'Paste the link in the box above and click "Download now!".',
+      'Wait for processing, then your file will download automatically.',
+    ],
+  },
+  tiktok: {
+    th: [
+      'เปิด TikTok แล้วเลือกวิดีโอที่ต้องการ',
+      'กดปุ่ม Share จากนั้นเลือก "Copy link"',
+      'นำลิงก์มาวางในช่องดาวน์โหลดด้านบน',
+      'กดปุ่มดาวน์โหลด และรอระบบเตรียมไฟล์ให้',
+    ],
+    en: [
+      'Open TikTok and pick the video you want.',
+      'Tap Share, then select "Copy link".',
+      'Paste the link into the downloader input above.',
+      'Click download and wait while we prepare your file.',
+    ],
+  },
+  facebook: {
+    th: [
+      'เปิดโพสต์วิดีโอใน Facebook ที่ต้องการดาวน์โหลด',
+      'กด Share หรือเมนูจุดสามจุด แล้วเลือกคัดลอกลิงก์',
+      'วางลิงก์ Facebook ในช่องด้านบน',
+      'กดดาวน์โหลดเพื่อรับไฟล์วิดีโอ',
+    ],
+    en: [
+      'Open the Facebook video post you want to download.',
+      'Tap Share or the three-dot menu, then copy the link.',
+      'Paste the Facebook link into the input above.',
+      'Click download to get the video file.',
+    ],
+  },
+  instagram: {
+    th: [
+      'เปิดโพสต์หรือ Reels ใน Instagram ที่ต้องการ',
+      'แตะเมนู Share แล้วเลือกคัดลอกลิงก์',
+      'วางลิงก์ลงในช่องดาวน์โหลดของหน้านี้',
+      'กดดาวน์โหลดเพื่อบันทึกวิดีโอ',
+    ],
+    en: [
+      'Open the Instagram post or Reels you want.',
+      'Tap Share and copy the link.',
+      'Paste the link into this page input box.',
+      'Click download to save the video.',
+    ],
+  },
+  vimeo: {
+    th: [
+      'เปิดวิดีโอใน Vimeo ที่ต้องการดาวน์โหลด',
+      'คัดลอก URL ของวิดีโอนั้นจากแถบที่อยู่',
+      'วางลิงก์ลงในช่องด้านบน',
+      'กดปุ่มดาวน์โหลดเพื่อเริ่มโหลดไฟล์',
+    ],
+    en: [
+      'Open the Vimeo video you want to download.',
+      'Copy the video URL from the address bar.',
+      'Paste the link into the input above.',
+      'Click download to start downloading the file.',
+    ],
+  },
+};
 
 const inferTitleFromUrl = (inputUrl: string, fallbackPlatformName: string): string => {
   try {
@@ -49,232 +115,128 @@ const inferTitleFromUrl = (inputUrl: string, fallbackPlatformName: string): stri
   }
 };
 
-const isRecentDownload = (value: unknown): value is RecentDownload => {
-  if (!value || typeof value !== 'object') {
-    return false;
-  }
-
-  const candidate = value as Partial<RecentDownload>;
-
-  return (
-    typeof candidate.id === 'string' &&
-    typeof candidate.title === 'string' &&
-    typeof candidate.url === 'string' &&
-    isValidUrl(candidate.url) &&
-    typeof candidate.platform === 'string' &&
-    typeof candidate.createdAt === 'string' &&
-    !Number.isNaN(Date.parse(candidate.createdAt))
-  );
-};
-
-const loadRecentDownloads = (): RecentDownload[] => {
-  try {
-    if (typeof window === 'undefined') {
-      return [];
-    }
-
-    const stored = window.localStorage.getItem(RECENT_DOWNLOADS_KEY);
-    if (!stored) {
-      return [];
-    }
-
-    const parsed = JSON.parse(stored) as unknown;
-
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-
-    return parsed.filter(isRecentDownload).slice(0, 8);
-  } catch {
-    return [];
-  }
-};
-
 export default function PlatformPage() {
   const params = useParams();
   const rawPlatform = params.platform;
   const platform = Array.isArray(rawPlatform) ? rawPlatform[0] : rawPlatform ?? '';
+  const { language } = useUiPreferences();
 
-  const { url, setUrl, isLoading, error, isValid, startDownload } = useDownloader();
-  const [recentDownloads, setRecentDownloads] = useState<RecentDownload[]>(() => loadRecentDownloads());
+  const { url, setUrl, isLoading, error, isValid, startDownload } = useDownloader(language);
 
   const formatName = (name: string) => {
     if (!name) return "";
     return PLATFORM_LABELS[name.toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1);
   };
 
-  const platformName = formatName(platform.replace('-downloader', '')) || 'Platform';
-  const guideSteps = useMemo(
-    () => [
-      { title: 'Copy Link', description: `ไปที่ ${platformName} แล้วกด Share จากนั้นคัดลอกลิงก์ของวิดีโอที่ต้องการ` },
-      { title: 'Paste Link', description: `วางลิงก์ลงในช่องด้านบน ระบบจะตรวจสอบให้ว่าเป็นลิงก์ที่รองรับหรือไม่` },
-      { title: 'Download', description: 'กดดาวน์โหลด แล้วรอระบบเตรียมไฟล์ให้ พร้อมจัดเก็บใน Recent Downloads อัตโนมัติ' },
+  const platformKey = platform.replace('-downloader', '').toLowerCase();
+  const platformName = formatName(platformKey) || 'Platform';
+  const fallbackGuide: GuideContent = {
+    th: [
+      'คัดลอกลิงก์วิดีโอจากแพลตฟอร์มที่ต้องการ',
+      'วางลิงก์ลงในช่องดาวน์โหลดด้านบน',
+      'กดดาวน์โหลดและรอระบบประมวลผล',
     ],
-    [platformName]
-  );
-
-  const persistRecentDownloads = (updater: (currentItems: RecentDownload[]) => RecentDownload[]) => {
-    setRecentDownloads((currentItems) => {
-      const nextItems = updater(currentItems);
-      window.localStorage.setItem(RECENT_DOWNLOADS_KEY, JSON.stringify(nextItems));
-      return nextItems;
-    });
+    en: [
+      'Copy the video link from your target platform.',
+      'Paste the link into the input above.',
+      'Click download and wait for processing.',
+    ],
   };
 
-  const handleDownloadSuccess = ({ url: downloadedUrl, title }: { url: string; title: string }) => {
-    const safeUrl = sanitizeUrl(downloadedUrl);
+  const guideContent = PLATFORM_GUIDES[platformKey] ?? fallbackGuide;
 
-    if (!safeUrl) {
-      return;
-    }
+  const copy = language === 'th'
+    ? {
+        description: `ดาวน์โหลดวิดีโอจาก ${platformName} ได้ฟรี แค่วางลิงก์และกดดาวน์โหลด`,
+        placeholder: `วางลิงก์ ${platformName} ของคุณที่นี่...`,
+        loading: 'รอแป๊บ...',
+        download: 'ดาวน์โหลดเลอ!',
+        support: 'รองรับลิงก์ปลอดภัยและตรวจสอบความถูกต้องอัตโนมัติ',
+        guideTitle: `วิธีดาวน์โหลดวิดีโอ ${platformName}`,
+        guideSubTitle: 'ทำตามขั้นตอนด้านล่างเพื่อดาวน์โหลดให้เร็วและถูกต้อง',
+      }
+    : {
+        description: `Download videos from ${platformName} for free. Just paste your link and hit download.`,
+        placeholder: `Paste your ${platformName} link here...`,
+        loading: 'Please wait...',
+        download: 'Download now!',
+        support: 'Supports secure links with automatic validation',
+        guideTitle: `How to download ${platformName} videos`,
+        guideSubTitle: 'Follow the steps below for the fastest and cleanest workflow',
+      };
 
-    const nextItem: RecentDownload = {
-      id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      title: title || inferTitleFromUrl(safeUrl, platformName),
-      url: safeUrl,
-      platform: platformName,
-      createdAt: new Date().toISOString(),
-    };
-
-    persistRecentDownloads((currentItems) => [nextItem, ...currentItems.filter((item) => item.url !== nextItem.url)].slice(0, RECENT_DOWNLOADS_LIMIT));
-  };
-
-  const clearRecentDownloads = () => {
-    persistRecentDownloads(() => []);
-  };
+  const guideSteps = useMemo(() => (language === 'th' ? guideContent.th : guideContent.en), [guideContent, language]);
 
   return (
-    <main className="min-h-screen bg-[#f8fafc] font-sans text-slate-900">
+    <main className="min-h-screen bg-[var(--background)] font-sans text-[var(--foreground)] transition-colors">
       <Navbar />
       
-      <div className="mx-auto w-full max-w-6xl px-4 pb-16 pt-10 sm:px-6 lg:px-8 lg:pt-16">
-        <div className="grid gap-8 lg:grid-cols-[1.25fr_0.75fr] lg:items-start">
-          <section className="flex flex-col items-center text-center lg:items-start lg:text-left">
-            <div className="mb-4 inline-flex rounded-full bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700">
-              {platformName} ready for download
-            </div>
-            <h1 className="max-w-3xl text-4xl font-[1000] tracking-tight text-slate-950 sm:text-5xl md:text-6xl">
-              {platformName} <span className="text-blue-600">Downloader</span>
-            </h1>
-            <p className="mt-5 max-w-2xl text-base leading-7 text-slate-500 sm:text-lg">
-              ดาวน์โหลดวิดีโอจาก {platformName} ได้ฟรี ง่ายๆ เพียงแค่วางลิงก์แล้วกดดาวน์โหลด ระบบรองรับมือถือและใช้ได้สะดวกทุกขนาดหน้าจอ
-            </p>
+      <div className="mx-auto flex w-full max-w-5xl flex-col items-center px-4 pb-16 pt-12 text-center md:pt-20">
+        <h1 className="mb-4 text-center text-5xl font-[1000] tracking-tight md:text-8xl">
+          {platformName} <span className="text-blue-600">Downloader</span>
+        </h1>
+        <p className="mb-12 max-w-2xl text-center text-lg text-[var(--muted)]">
+          {copy.description}
+        </p>
 
-            <div className={`mt-8 w-full rounded-[2rem] border-2 bg-white p-3 shadow-xl transition-all ${isValid ? 'border-green-400 ring-4 ring-green-50' : 'border-transparent focus-within:border-blue-400'}`}>
-              <form
-                className="flex flex-col gap-3 md:flex-row md:items-center"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void startDownload({
-                    title: inferTitleFromUrl(url, platformName),
-                    onSuccess: handleDownloadSuccess,
-                  });
-                }}
-              >
-                <input
-                  className="w-full flex-1 rounded-[1.25rem] bg-slate-50 px-4 py-4 text-base outline-none placeholder:text-slate-400 sm:text-lg"
-                  placeholder={`วางลิงก์ ${platformName} ของคุณที่นี่...`}
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  inputMode="url"
-                  autoComplete="url"
-                  maxLength={2048}
-                  spellCheck={false}
-                />
-                <button
-                  type="submit"
-                  disabled={!isValid || isLoading}
-                  className={`min-h-14 min-w-[160px] rounded-[1.25rem] px-8 py-4 text-base font-black transition-all sm:text-lg ${isValid && !isLoading ? 'bg-blue-600 text-white shadow-lg hover:bg-blue-700' : 'cursor-not-allowed bg-slate-200 text-slate-400'}`}
-                >
-                  {isLoading ? 'รอแป๊บ...' : 'ดาวน์โหลดเลอ!'}
-                </button>
-              </form>
-
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-500">
-                <p>รองรับลิงก์ที่ปลอดภัยและตรวจสอบความถูกต้องอัตโนมัติ</p>
-                <p>{isValid ? 'ลิงก์พร้อมดาวน์โหลด' : 'วางลิงก์ก่อนแล้วระบบจะตรวจสอบให้'}</p>
-              </div>
-            </div>
-
-            <div className="mt-4 min-h-10 w-full">
-              {error && <p className="rounded-xl bg-red-50 px-4 py-3 font-bold text-red-500">{error}</p>}
-            </div>
-          </section>
-
-          <aside className="space-y-4 rounded-[2rem] border border-slate-200 bg-white p-5 shadow-sm lg:sticky lg:top-24">
-            <h2 className="text-xl font-bold text-slate-900">How to download?</h2>
-            <p className="text-sm leading-6 text-slate-500">
-              เว็บ Downloader ระดับโลกต้องมี “วิธีใช้งาน” บอกไว้ชัดๆ เพื่อช่วยทั้งคนใช้ครั้งแรกและช่วย SEO ด้วย
-            </p>
-            <div className="space-y-3">
-              {guideSteps.map((step, index) => (
-                <div key={step.title} className="flex gap-3 rounded-2xl bg-slate-50 p-4">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-black text-white">
-                    {index + 1}
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900">{step.title}</h3>
-                    <p className="mt-1 text-sm leading-6 text-slate-500">{step.description}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </aside>
-        </div>
-
-        <section className="mt-10 rounded-[2rem] border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h2 className="text-2xl font-bold text-slate-900">Recent Downloads</h2>
-              <p className="mt-1 text-sm text-slate-500">ประวัติการดาวน์โหลดล่าสุดจะถูกเก็บในเครื่องนี้ผ่าน localStorage</p>
-            </div>
+        <form
+          className={`w-full rounded-[2.5rem] border-2 bg-[var(--surface)] p-3 shadow-xl transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xl ${isValid ? 'border-green-400 ring-4 ring-green-50' : 'border-transparent focus-within:border-blue-400'}`}
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void startDownload({
+              title: inferTitleFromUrl(url, platformName),
+            });
+          }}
+        >
+          <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-center">
+            <input
+              className="w-full flex-1 bg-transparent p-4 text-lg outline-none"
+              placeholder={copy.placeholder}
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              inputMode="url"
+              autoComplete="url"
+              maxLength={2048}
+              spellCheck={false}
+              enterKeyHint="go"
+            />
             <button
-              type="button"
-              onClick={clearRecentDownloads}
-              className="self-start rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+              type="submit"
+              disabled={!isValid || isLoading}
+              aria-busy={isLoading}
+              className={`min-w-[160px] rounded-[1.5rem] px-8 py-4 font-black transition-all duration-200 ${isValid && !isLoading ? 'bg-blue-600 text-white shadow-lg hover:-translate-y-0.5 hover:bg-blue-700 hover:shadow-xl' : 'cursor-not-allowed bg-[var(--surface-muted)] text-[var(--muted)]'}`}
             >
-              Clear history
+              {isLoading ? copy.loading : copy.download}
             </button>
           </div>
+        </form>
 
-          <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {recentDownloads.length > 0 ? (
-              recentDownloads.map((item) => (
-                <article key={item.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-bold text-blue-700">
-                      {item.platform}
-                    </span>
-                    <span className="text-xs text-slate-400">{new Date(item.createdAt).toLocaleString('th-TH')}</span>
-                  </div>
-                  <h3 className="mt-3 line-clamp-2 font-bold text-slate-900">{item.title}</h3>
-                  <a
-                    href={item.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-2 block break-all text-sm text-slate-500 underline decoration-slate-300 underline-offset-4 hover:text-blue-600"
-                  >
-                    {item.url}
-                  </a>
-                </article>
-              ))
-            ) : (
-              <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-sm text-slate-500 sm:col-span-2 xl:col-span-3">
-                ยังไม่มีรายการ Recent Downloads ลองดาวน์โหลดสักครั้งแล้วระบบจะเก็บไว้ให้ดูต่อได้
-              </div>
-            )}
-          </div>
-        </section>
+        <p className="mt-4 text-sm text-[var(--muted)]">{copy.support}</p>
 
-        <section className="mt-10 rounded-[2rem] border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <h2 className="text-2xl font-bold text-slate-900">วิธีดาวน์โหลดวิดีโอ {platformName}</h2>
-          <ul className="mt-4 list-decimal space-y-4 pl-5 text-slate-600">
-            <li>ไปที่แอปหรือเว็บ {platformName} แล้วเลือกวิดีโอที่ต้องการ</li>
-            <li>กดปุ่ม Share แล้วเลือก &quot;Copy Link&quot;</li>
-            <li>นำลิงก์มาวางในช่องค้นหาด้านบน แล้วกดปุ่ม &quot;ดาวน์โหลดเลอ!&quot;</li>
-            <li>รอระบบประมวลผล แล้วเลือกความละเอียดที่ต้องการ</li>
+        <div className="mt-4 min-h-10 w-full" aria-live="polite">
+          {error && <p className="rounded-lg bg-red-50 px-4 py-2 font-bold text-red-500">{error}</p>}
+        </div>
+
+        <section className="mt-8 w-full rounded-[2rem] border border-[var(--border)] bg-[var(--surface)] p-5 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md sm:p-6">
+          <h2 className="text-2xl font-bold text-[var(--foreground)]">{copy.guideTitle}</h2>
+          <p className="mt-2 text-sm text-[var(--muted)]">{copy.guideSubTitle}</p>
+          <ul className="mt-4 list-decimal space-y-3 pl-5 text-[var(--foreground)]">
+            {guideSteps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
           </ul>
         </section>
+
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-2 text-xs font-bold uppercase tracking-wide">
+          {Object.values(PLATFORM_LABELS)
+            .filter((value, index, array) => array.indexOf(value) === index)
+            .map((tag) => (
+              <span key={tag} className={`rounded-full border px-3 py-1 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-sm ${tag === platformName ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-[var(--border)] bg-[var(--surface-muted)] text-[var(--muted)]'}`}>
+                {tag}
+              </span>
+            ))}
+        </div>
       </div>
     </main>
   );

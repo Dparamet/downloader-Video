@@ -1,6 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { isValidUrl, sanitizeUrl } from '../utils/validation';
 
+type Language = 'th' | 'en';
+
 type DownloadSuccessPayload = {
   url: string;
   title: string;
@@ -12,7 +14,7 @@ type StartDownloadOptions = {
   onSuccess?: (payload: DownloadSuccessPayload) => void;
 };
 
-export const useDownloader = () => {
+export const useDownloader = (language: Language = 'th') => {
   const [url, setUrl] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -23,7 +25,33 @@ export const useDownloader = () => {
   const normalizedUrl = url.trim();
   const isValid = useMemo(() => isValidUrl(normalizedUrl), [normalizedUrl]);
 
-  const validationError = normalizedUrl && !isValid ? 'ลิ้งก์นี้ยังไม่รองรับนะเพื่อน!' : '';
+  const messages = useMemo(
+    () =>
+      language === 'th'
+        ? {
+            unsupported: 'ลิ้งก์นี้ยังไม่รองรับนะเพื่อน!',
+            empty: 'วางลิ้งก์ก่อนนะเพื่อน',
+            tooFast: 'กดรัวเกินไปแล้ว! รอ 3 วิสิชาย',
+            failedFromSource: 'ไม่สามารถดาวน์โหลดจากลิงก์นี้ได้',
+            defaultTitle: 'Downloaded Video',
+            noFile: 'ระบบไม่พบไฟล์สำหรับดาวน์โหลด',
+            backendOffline: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบว่า backend รันอยู่ที่พอร์ต 8000',
+            unknown: 'เกิดข้อผิดพลาดระหว่างดาวน์โหลด ลองใหม่อีกครั้งนะ',
+          }
+        : {
+            unsupported: 'This link is not supported yet.',
+            empty: 'Please paste a link first.',
+            tooFast: 'Whoa there! Please wait 3 seconds before trying again.',
+            failedFromSource: 'Unable to download from this link.',
+            defaultTitle: 'Downloaded Video',
+            noFile: 'No downloadable file was returned by the server.',
+            backendOffline: 'Cannot reach the backend. Please make sure it is running on port 8000.',
+            unknown: 'Something went wrong while downloading. Please try again.',
+          },
+    [language]
+  );
+
+  const validationError = normalizedUrl && !isValid ? messages.unsupported : '';
   const displayError = error || validationError;
 
   const startDownload = useCallback(async (options?: StartDownloadOptions) => {
@@ -31,17 +59,17 @@ export const useDownloader = () => {
     const safeUrl = sanitizeUrl(normalizedUrl);
 
     if (!normalizedUrl) {
-      setError('วางลิ้งก์ก่อนนะเพื่อน');
+      setError(messages.empty);
       return;
     }
 
     if (!isValid || !safeUrl) {
-      setError('ลิ้งก์นี้ยังไม่รองรับนะเพื่อน!');
+      setError(messages.unsupported);
       return;
     }
 
     if (now - lastClickRef.current < 3000) {
-      setError('กดรัวเกินไปแล้ว! รอ 3 วิสิชาย');
+      setError(messages.tooFast);
       return;
     }
 
@@ -65,14 +93,14 @@ export const useDownloader = () => {
 
       if (!response.ok) {
         const detail = responseBody?.detail?.trim();
-        throw new Error(detail || 'ไม่สามารถดาวน์โหลดจากลิงก์นี้ได้');
+        throw new Error(detail || messages.failedFromSource);
       }
 
-      const title = options?.title?.trim() || 'Downloaded Video';
+      const title = options?.title?.trim() || messages.defaultTitle;
       const blob = await response.blob();
 
       if (!blob.size) {
-        throw new Error('ระบบไม่พบไฟล์สำหรับดาวน์โหลด');
+        throw new Error(messages.noFile);
       }
 
       const objectUrl = URL.createObjectURL(blob);
@@ -87,18 +115,18 @@ export const useDownloader = () => {
       options?.onSuccess?.({ url: safeUrl, title, directUrl: `${backendBaseUrl}/api/download` });
     } catch (caughtError) {
       if (caughtError instanceof TypeError) {
-        setError('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบว่า backend รันอยู่ที่พอร์ต 8000');
+        setError(messages.backendOffline);
         return;
       }
 
       const message = caughtError instanceof Error && caughtError.message
         ? caughtError.message
-        : 'เกิดข้อผิดพลาดระหว่างดาวน์โหลด ลองใหม่อีกครั้งนะ';
+        : messages.unknown;
       setError(message);
     } finally {
       setIsLoading(false);
     }
-  }, [backendBaseUrl, isValid, normalizedUrl]);
+  }, [backendBaseUrl, isValid, messages, normalizedUrl]);
 
   return { url, setUrl, isLoading, error: displayError, isValid, startDownload };
 };
